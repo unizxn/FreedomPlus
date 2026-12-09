@@ -79,6 +79,8 @@ class HCrashTolerance {
         HFeedPauseNpe()
         HFeedPauseNpeRoot()
         HAdFeedAigcNpe()
+        HAdFeedAigcBindNet()
+        KLogCat.tagI(TAG, "crash tolerance hooks installed")
     }
 
     inner class HPoiFeed : BaseHook(), CallMethods {
@@ -268,7 +270,9 @@ class HCrashTolerance {
         private var lastLogAt = 0L
 
         override fun setTargetClass(): Class<*> {
-            return findClass(AD_FEED_AIGC)
+            val clazz = findClass(AD_FEED_AIGC)
+            KLogCat.tagI(TAG, "AdFeedAigc target=${clazz.name} loader=${clazz.classLoader}")
+            return clazz
         }
 
         @OnAfter("LJJII")
@@ -313,6 +317,39 @@ class HCrashTolerance {
                 val view = getter.invoke(component) as? View ?: return@runCatching
                 refresh { view.visibility = View.GONE }
             }.onFailure { XplerLog.e(it) }
+        }
+    }
+
+    /**
+     * 【崩溃容错·最后一道】同一条 NPE 若从组件方法逃到 `VideoViewHolder.bind`，在这里吞掉。
+     *
+     * 组件类可能由宿主动态 classloader 加载，启动时 findClass 找不到，组件级钩子就不会注册；
+     * VideoViewHolder 是主 feed 已验证可 hook 的入口，这里不依赖组件类是否存在。
+     * 只认栈顶为 AdFeedAigcComponent 的 NPE，其它异常照抛。
+     */
+    inner class HAdFeedAigcBindNet : BaseHook() {
+        private var swallowed = 0
+        private var lastLogAt = 0L
+
+        override fun setTargetClass(): Class<*> {
+            val clazz = DexkitBuilder.videoViewHolderClazz ?: NoneHook::class.java
+            KLogCat.tagI(TAG, "AdFeedAigc bind net target=${clazz.name}")
+            return clazz
+        }
+
+        @OnAfter("bind")
+        fun bindAfter(params: MethodParam) {
+            val throwable = params.throwable as? NullPointerException ?: return
+            val top = throwable.stackTrace.firstOrNull()?.className ?: return
+            if (!top.startsWith(AD_FEED_AIGC)) return
+
+            params.setThrowable(null)
+            swallowed++
+
+            val now = System.currentTimeMillis()
+            if (now - lastLogAt < 1000L) return
+            lastLogAt = now
+            KLogCat.tagI(TAG, "已拦截 AdFeedAigc bind NPE 第${swallowed}次: ${throwable.message}")
         }
     }
 }
