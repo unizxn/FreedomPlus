@@ -176,7 +176,7 @@ Windows 在项目根目录使用：
 .\gradlew.bat :core:testDebugUnitTest :app:assembleDebug
 ```
 
-Release 构建需自行提供签名配置；仓库与源码 ZIP 不含签名密钥、口令或本地 SDK 配置。CI 只运行测试、编译 Debug 与未签名 Release，**不使用正式密钥，不自动发布安装包**。自己的签名不能直接覆盖官方 Release。
+Release 构建需自行提供签名配置；仓库与源码 ZIP 不含签名密钥、口令或本地 SDK 配置。CI 执行测试与编译：push main / 手动触发的构建会用仓库 Secrets 里的正式密钥签名 Release，产物可直接覆盖安装正式版；PR 构建不签名、不上传 APK。两种情况都**不自动发布安装包**。自己的签名不能直接覆盖官方 Release。
 
 环境、产物及签名配置见[构建指南](<docs/构建.md>)。199 项核心回归与 8 项 Python 校验测试的通过，不替代完整 Lint 或逐机型真机验证。
 

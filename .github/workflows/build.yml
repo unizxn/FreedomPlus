@@ -1,4 +1,4 @@
-# YAML · build.yml · GitHub Actions / JDK 17 / Android SDK 34 · 只读测试与编译
+# YAML · build.yml · GitHub Actions / JDK 17 / Android SDK 34 · 测试、编译与开发签名产物
 name: Build
 
 on:
@@ -21,7 +21,7 @@ env:
 
 jobs:
   build:
-    name: Test and verify debug / unsigned release
+    name: Test, assemble and sign
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -44,33 +44,58 @@ jobs:
           python-version: '3.12'
       - name: Install APK verifier
         run: python -m pip install --disable-pip-version-check androguard==4.1.4
-      - name: Read expected version
+      - name: Resolve version and short SHA
         id: version
         run: |
           set -euo pipefail
-          suffix="${GITHUB_SHA:0:12}"
+          suffix="${GITHUB_SHA:0:6}"
           echo "suffix=${suffix}" >> "$GITHUB_OUTPUT"
           python tools/verify_ci_apk.py --print-version --suffix "${suffix}" >> "$GITHUB_OUTPUT"
+      - name: Restore release keystore
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_STORE_PASSWORD:-}" ] || [ -z "${KEYSTORE_KEY_ALIAS:-}" ] || [ -z "${KEYSTORE_KEY_PASSWORD:-}" ]; then
+            echo "::error::缺少签名 Secrets（KEYSTORE_BASE64 / KEYSTORE_STORE_PASSWORD / KEYSTORE_KEY_ALIAS / KEYSTORE_KEY_PASSWORD）"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > freedom-release.jks
+          {
+            echo "storeFile=freedom-release.jks"
+            echo "storePassword=${KEYSTORE_STORE_PASSWORD}"
+            echo "keyAlias=${KEYSTORE_KEY_ALIAS}"
+            echo "keyPassword=${KEYSTORE_KEY_PASSWORD}"
+          } > keystore.properties
       - name: Run regression tests and assemble
         run: |
           set -euo pipefail
-          test ! -f keystore.properties
           python -m unittest discover -s tools -p 'test_*.py'
           chmod +x gradlew
           ./gradlew :core:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
             -PversionSuffix="${{ steps.version.outputs.suffix }}" --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
       - name: Verify metadata, signatures and DEX
+        env:
+          SIGNED: ${{ github.event_name != 'pull_request' }}
         run: |
           set -euo pipefail
-          mkdir -p ci-verification
+          mkdir -p ci-verification ci-artifacts
           debug_apks=(app/build/outputs/apk/debug/*.apk)
           release_apks=(app/build/outputs/apk/release/*.apk)
           test "${#debug_apks[@]}" -eq 1
           test "${#release_apks[@]}" -eq 1
           apksigner verify --verbose "${debug_apks[0]}"
-          if apksigner verify "${release_apks[0]}" > /dev/null 2>&1; then
-            echo '::error::CI release 应为未签名验证产物'
+          if [ "$SIGNED" = "true" ]; then
+            # 正式签名路径：证书摘要写进摘要表，便于与正式版证书肉眼核对。
+            apksigner verify --print-certs "${release_apks[0]}" | tee ci-verification/release-certs.txt
+            grep -q '^Signer #1 certificate SHA-256 digest: ' ci-verification/release-certs.txt
+          elif apksigner verify "${release_apks[0]}" > /dev/null 2>&1; then
+            echo '::error::PR 构建的 Release 应为未签名产物'
             exit 1
           fi
           python tools/verify_ci_apk.py --suffix "${{ steps.version.outputs.suffix }}" \
@@ -78,40 +103,55 @@ jobs:
           python tools/verify_ci_apk.py --suffix "${{ steps.version.outputs.suffix }}" \
             --apk "${release_apks[0]}" --mapping app/build/outputs/mapping/release/mapping.txt \
             --out ci-verification/release.json
+          # 两个变体内部文件名相同，上传前加变体后缀，避免下载后认错包。
+          version="${{ steps.version.outputs.version_name }}"
+          cp "${debug_apks[0]}" "ci-artifacts/FreedomPlus-${version}-debug.apk"
+          cp "${release_apks[0]}" "ci-artifacts/FreedomPlus-${version}-release.apk"
           python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
+          import os
           from pathlib import Path
+
+          signed = os.environ.get('SIGNED') == 'true'
           print('## 验证产物（不是正式发布）\n')
           print('| 变体 | 版本 | 字节 | SHA-256 |\n|---|---|---:|---|')
           for variant in ('debug', 'release'):
               data = json.loads(Path(f'ci-verification/{variant}.json').read_text())
               print(f"| {variant} | {data['version_name']} ({data['version_code']}) | {data['bytes']} | `{data['sha256']}` |")
-          print('\nRelease 未签名；不自动创建 Release，不使用正式签名 Secrets。')
+          if signed:
+              certs = Path('ci-verification/release-certs.txt').read_text().splitlines()
+              digest = next(line.split(': ', 1)[1] for line in certs if line.startswith('Signer #1 certificate SHA-256 digest: '))
+              print(f'\nrelease 使用正式密钥签名，可直接覆盖安装正式版。\n\nSigner SHA-256：`{digest}`')
+          else:
+              print('\ndebug 使用 runner 临时调试签名，安装前需卸载正式版。')
+              print('\npull request 构建：release 未签名，仅做编译与校验，不上传 APK。')
           PY
-      - name: Upload test evidence
-        if: always()
+      - name: Upload debug APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: freedomplus-tests-${{ github.sha }}
+          name: freedomplus-debug-${{ steps.version.outputs.suffix }}
+          path: ci-artifacts/*-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload signed release APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: freedomplus-release-${{ steps.version.outputs.suffix }}
+          path: |
+            ci-artifacts/*-release.apk
+            app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload test evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freedomplus-tests-${{ steps.version.outputs.suffix }}
           path: |
             core/build/test-results/testDebugUnitTest/*.xml
             core/build/reports/tests/testDebugUnitTest/**
             ci-verification/*.json
           if-no-files-found: warn
-          retention-days: 14
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: freedomplus-debug-${{ github.sha }}
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
-      - name: Upload unsigned release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: freedomplus-release-unsigned-${{ github.sha }}
-          path: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/mapping/release/mapping.txt
-          if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
