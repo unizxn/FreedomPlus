@@ -1,5 +1,15 @@
 # 当前版本变更
 
+## 1.5.2 / 152
+
+- 修复抖音 40.3.0 在转发/回退信息流的 AIGC 提示卡上偶发 NPE 闪退。
+- 新增 AIGC 组件级拦截：只吞该组件生命周期里的 NullPointerException，命中后隐藏提示条容器。
+- 新增 VideoViewHolder.bind 出口兜底：不依赖组件类加载，按栈顶类名拦截同一条异常。
+- 仅改 HCrashTolerance.kt，不增加配置、依赖或权限；版本 1.5.2 / 152，签名不变。
+- JVM / Python 回归与 CI 构建、签名、APK 校验通过。
+
+---
+
 ## 1.5.1 / 151
 
 - 新增全屏沉浸与底部导航控制：隐藏指定 tab、底部导航透明度（只压 tab 自身）、全局沉浸（清底栏背景/蒙层，进出二级页自动还原）、不透明地点标签、底 bar 跟随视频控件透明度、直播页底部信息块与压暗层处理。
@@ -21,4 +31,4 @@
 - 199 项 JVM、8 项 Python 回归通过；修订逻辑已有 15 次首条评论真机复制与设置入口对照。重命名包的 DEX 与该验证包完全一致，本轮未再次部署手机。
 - 工作区只保留当前修订所需源码、工具、配置、交付物和精简证据；历史版本及一次性诊断材料清理。
 
-本文件仅记录现用版本。上游来源、版权与依赖许可见[NOTICE](<NOTICE.md>)；Git 历史保留，源码对应 [v1.4.0 标签](https://github.com/hsien926/FreedomPlus/tree/v1.4.0)，发布文件见 [GitHub Release](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。
+本文件仅记录现用版本。上游来源、版权与依赖许可见[NOTICE](<NOTICE.md>)；Git 历史保留，源码对应 [v1.5.2 标签](https://github.com/unizxn/FreedomPlus/tree/v1.5.2)，发布文件见 [GitHub Release](https://github.com/unizxn/FreedomPlus/releases/tag/v1.5.2)。

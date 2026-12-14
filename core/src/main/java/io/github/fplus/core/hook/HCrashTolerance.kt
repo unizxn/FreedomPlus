@@ -1,5 +1,6 @@
 package io.github.fplus.core.hook
 
+import android.view.View
 import com.freegang.ktutils.log.KLogCat
 import com.ss.android.ugc.aweme.common.widget.VerticalViewPager
 import com.ss.android.ugc.aweme.kiwi.model.QModel
@@ -24,6 +25,10 @@ class HCrashTolerance {
         /** 暂停链路的根组件，作为类名漂移时的第二道网 */
         internal const val FEED_COMPONENTS_ROOT =
             "com.ss.android.ugc.aweme.feed.plato.core.FeedComponentsRoot"
+
+        /** 广告 AIGC 提示条组件（抖音 40.3.0 未混淆类名） */
+        internal const val AD_FEED_AIGC =
+            "com.ss.android.ugc.aweme.ad.feed.aigc.AdFeedAigcComponent"
 
         private var pauseNpeSwallowed = 0
         private var pauseNpeLastLogAt = 0L
@@ -73,6 +78,9 @@ class HCrashTolerance {
         HFeedPagerPopulate()
         HFeedPauseNpe()
         HFeedPauseNpeRoot()
+        HAdFeedAigcNpe()
+        HAdFeedAigcBindNet()
+        KLogCat.tagI(TAG, "crash tolerance hooks installed")
     }
 
     inner class HPoiFeed : BaseHook(), CallMethods {
@@ -244,6 +252,104 @@ class HCrashTolerance {
         @OnAfter("handlePauseP")
         fun handlePauseAfter(params: MethodParam) {
             swallowPauseNpe(params, "FeedComponentsRoot")
+        }
+    }
+
+    /**
+     * 【崩溃容错】`AdFeedAigcComponent` 的 AIGC 提示条子 View 缺失。
+     *
+     * 抖音 40.3.0 实测：onBind（LJJII）对 `R.id.oul`、`R.id.g0w`、`R.id.oog` 等子 View
+     * 做单参 `Intrinsics.checkNotNull`，但该组件会被绑到没有这些子 View 的转发布局，
+     * 判定直接抛 NPE（message 为 null），模块的全局崩溃页随即把抖音结束。
+     *
+     * 只认 `NullPointerException`，别的异常照抛；命中后顺手隐藏提示条容器，避免留下半截 UI。
+     * unBind 也会碰同一批 View，所以两处共用 [swallow]。
+     */
+    inner class HAdFeedAigcNpe : BaseHook() {
+        private var swallowed = 0
+        private var lastLogAt = 0L
+
+        override fun setTargetClass(): Class<*> {
+            val clazz = findClass(AD_FEED_AIGC)
+            KLogCat.tagI(TAG, "AdFeedAigc target=${clazz.name} loader=${clazz.classLoader}")
+            return clazz
+        }
+
+        @OnAfter("LJJII")
+        fun onBindAfter(params: MethodParam) {
+            swallow(params, "onBind")
+        }
+
+        @OnAfter("LJJIJLIJ")
+        fun onUnBindAfter(params: MethodParam) {
+            swallow(params, "unBind")
+        }
+
+        private fun swallow(params: MethodParam, from: String): Boolean {
+            val throwable = params.throwable ?: return false
+            if (throwable !is NullPointerException) return false
+
+            params.setThrowable(null)
+            swallowed++
+            hideBanner(params.thisObject)
+
+            // 限速：同一条广告的 bind/unBind 可能连着来，避免刷日志
+            val now = System.currentTimeMillis()
+            if (now - lastLogAt < 1000L) return true
+            lastLogAt = now
+            KLogCat.tagI(TAG, "已拦截 AdFeedAigc NPE 第${swallowed}次(来自$from): ${throwable.message}")
+            return true
+        }
+
+        /**
+         * 隐藏 AIGC 提示条容器。
+         *
+         * 不写死 `LJJJLIIL` 这类混淆方法名：按「无参 + 返回类型可赋给 View」在组件类里找，
+         * 40.3.0 唯一命中的就是那个懒加载 LinearLayout。找不到或取不到就静默放弃。
+         */
+        private fun hideBanner(component: Any?) {
+            component ?: return
+            runCatching {
+                val getter = component.javaClass.declaredMethods.firstOrNull {
+                    it.parameterTypes.isEmpty() && View::class.java.isAssignableFrom(it.returnType)
+                } ?: return@runCatching
+                getter.isAccessible = true
+                val view = getter.invoke(component) as? View ?: return@runCatching
+                refresh { view.visibility = View.GONE }
+            }.onFailure { XplerLog.e(it) }
+        }
+    }
+
+    /**
+     * 【崩溃容错·最后一道】同一条 NPE 若从组件方法逃到 `VideoViewHolder.bind`，在这里吞掉。
+     *
+     * 组件类可能由宿主动态 classloader 加载，启动时 findClass 找不到，组件级钩子就不会注册；
+     * VideoViewHolder 是主 feed 已验证可 hook 的入口，这里不依赖组件类是否存在。
+     * 只认栈顶为 AdFeedAigcComponent 的 NPE，其它异常照抛。
+     */
+    inner class HAdFeedAigcBindNet : BaseHook() {
+        private var swallowed = 0
+        private var lastLogAt = 0L
+
+        override fun setTargetClass(): Class<*> {
+            val clazz = DexkitBuilder.videoViewHolderClazz ?: NoneHook::class.java
+            KLogCat.tagI(TAG, "AdFeedAigc bind net target=${clazz.name}")
+            return clazz
+        }
+
+        @OnAfter("bind")
+        fun bindAfter(params: MethodParam) {
+            val throwable = params.throwable as? NullPointerException ?: return
+            val top = throwable.stackTrace.firstOrNull()?.className ?: return
+            if (!top.startsWith(AD_FEED_AIGC)) return
+
+            params.setThrowable(null)
+            swallowed++
+
+            val now = System.currentTimeMillis()
+            if (now - lastLogAt < 1000L) return
+            lastLogAt = now
+            KLogCat.tagI(TAG, "已拦截 AdFeedAigc bind NPE 第${swallowed}次: ${throwable.message}")
         }
     }
 }
