@@ -18,6 +18,7 @@ import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
 import io.github.fplus.core.helper.NativeLibraryCache
 import io.github.fplus.core.helper.TimerExitHelper
+import io.github.fplus.core.hook.logic.AigcDiagnosticTrace
 import io.github.fplus.core.hook.logic.gif.NativeEmojiPalette
 import io.github.fplus.plugin.injectRes
 import io.github.fplus.plugin.proxy.v1.PluginBridge
@@ -56,6 +57,7 @@ class DouYinMain(private val app: Application) {
             val className = "${Constant.modulePackage}.activity.ErrorActivity"
             intent.setClassName(Constant.modulePackage, className)
             KAppCrashUtils.init(app, "抖音异常退出!", intent)
+            KAppCrashUtils.extraMessageProvider = { AigcDiagnosticTrace.dump() }
 
             // 高刷功能独立于抖音混淆类与 DexKit 结果。
             HHighRefreshRate(app).install()
@@ -94,6 +96,7 @@ class DouYinMain(private val app: Application) {
                 searchAfter = {
                     HCrashTolerance()
                     HAdFeedAigcLayoutGuard()
+                    HAigcBindProbe()
                     HSideBarNestedScrollView()
                     HCornerExtensionsPopupWindow()
                     HMainBottomTabView()

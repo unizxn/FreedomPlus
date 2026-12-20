@@ -5,6 +5,7 @@ import com.freegang.ktutils.app.KAppUtils
 import com.freegang.ktutils.log.KLogCat
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.hook.logic.AdFeedAigcLayoutGuard
+import io.github.fplus.core.hook.logic.AigcDiagnosticTrace
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.hookBlockRunning
@@ -33,11 +34,12 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
     private var skipped = 0
     private var allowed = 0
     private var lastLogAt = 0L
+    private var disabledLogged = false
 
     override fun setTargetClass(): Class<*> {
         val clazz = findClass(ENUM_CLASS)
         if (clazz == NoneHook::class.java) {
-            KLogCat.tagI(TAG, "WARN target not found host=${hostVersionName()}")
+            trace(TAG, "WARN target not found host=${hostVersionName()}")
             return clazz
         }
         resolveGuard(clazz)
@@ -46,9 +48,10 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
 
     override fun onInit() {
         if (guardReady) {
-            KLogCat.tagI(
+            trace(
                 TAG,
-                "guard ready host=${hostVersionName()} container=0x${containerId.toString(16)} views=${requiredViewIds.size}",
+                "guard ready host=${hostVersionName()} container=0x${containerId.toString(16)} views=${requiredViewIds.size} " +
+                    requiredViewIds.entries.joinToString(" ") { "${it.key}=0x${it.value.toString(16)}" },
             )
         }
     }
@@ -56,20 +59,42 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
     @OnBefore("LIZ")
     fun onComponentSelectBefore(params: MethodParam) {
         hookBlockRunning(params) {
-            if (!guardReady) return
+            if (!guardReady) {
+                if (!disabledLogged) {
+                    disabledLogged = true
+                    trace(TAG, "WARN guard not ready, allow without check host=${hostVersionName()}")
+                }
+                return
+            }
             if (params.thisObject !== aigcEnum) return
-            val provider = params.args.firstOrNull() ?: return
-            val rootView = rootViewOf(provider) ?: return
+            val provider = params.args.firstOrNull()
+            if (provider == null) {
+                trace(TAG, "WARN AIGC select without provider host=${hostVersionName()}")
+                return
+            }
+            val rootView = rootViewOf(provider)
+            if (rootView == null) {
+                trace(TAG, "WARN AIGC rootView unavailable provider=${provider.javaClass.name} aweme=${awemeIdOf(provider)} host=${hostVersionName()}")
+                return
+            }
             val probe = probe(rootView)
-            if (AdFeedAigcLayoutGuard.shouldSkip(probe)) {
+            val skip = AdFeedAigcLayoutGuard.shouldSkip(probe)
+            val decision = if (skip) "skip" else "allow"
+            val container = rootView.findViewById<View>(containerId)
+            val containerDesc = if (container != null) "found@" + System.identityHashCode(container) else "missing"
+            val missingDesc = probe.missingViews.joinToString(",")
+            trace(
+                TAG,
+                "decision=$decision aweme=${awemeIdOf(provider)} provider=${provider.javaClass.name} " +
+                    "root=${rootView.javaClass.name}@${System.identityHashCode(rootView)} " +
+                    "container=$containerDesc missing=[$missingDesc] host=${hostVersionName()}",
+            )
+            if (skip) {
                 setResult(false)
                 skipped++
                 logSkip(probe)
             } else {
                 allowed++
-                if (allowed == 1) {
-                    KLogCat.tagI(TAG, "healthy AIGC layout allowed host=${hostVersionName()}")
-                }
             }
         }.onFailure { XplerLog.e(it) }
     }
@@ -91,13 +116,14 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
             containerId = resolvedContainer
             requiredViewIds = viewIds
             guardReady = true
-            KLogCat.tagI(TAG, "resolved ids via resources")
+            val idSummary = "w5=0x" + containerId.toString(16) + " views=" + requiredViewIds.entries.joinToString(",") { it.key + "=0x" + it.value.toString(16) }
+            trace(TAG, "resolved ids via resources $idSummary")
         }.onFailure { error ->
             aigcEnum = null
             containerId = 0
             requiredViewIds = emptyMap()
             guardReady = false
-            KLogCat.tagI(
+            trace(
                 TAG,
                 "WARN guard disabled (fail-open): ${error.javaClass.simpleName}: ${error.message} host=${hostVersionName()}",
             )
@@ -113,6 +139,12 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
         val activityThread = Class.forName("android.app.ActivityThread")
         activityThread.getMethod("currentApplication").invoke(null) as? android.app.Application
     }.getOrNull()
+
+    private fun awemeIdOf(provider: Any): String = runCatching {
+        val aweme = provider.javaClass.getMethod("getAweme").invoke(provider) ?: return@runCatching "?"
+        val field = aweme.javaClass.getField("aid")
+        field.get(aweme)?.toString() ?: "?"
+    }.getOrDefault("?")
 
     private fun rootViewOf(provider: Any): View? = runCatching {
         val method = provider.javaClass.getMethod("getRootView")
@@ -137,7 +169,12 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
         } else {
             "missing views=${probe.missingViews.joinToString(",")}"
         }
-        KLogCat.tagI(TAG, "WARN skipped incompatible AIGC component 第${skipped}次 host=${hostVersionName()} $reason")
+        trace(TAG, "WARN skipped incompatible AIGC component 第${skipped}次 host=${hostVersionName()} $reason")
+    }
+
+    private fun trace(tag: String, message: String) {
+        KLogCat.tagI(tag, message)
+        AigcDiagnosticTrace.add(tag, message)
     }
 
     private fun hostVersionName(): String = runCatching {

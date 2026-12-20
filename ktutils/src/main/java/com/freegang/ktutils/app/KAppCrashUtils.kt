@@ -33,6 +33,9 @@ class KAppCrashUtils : Thread.UncaughtExceptionHandler {
 
         const val CRASH_MESSAGE = "CRASH_MESSAGE"
 
+        /** 诊断用：返回附加在崩溃报告后的文本；为空则保持原样。 */
+        var extraMessageProvider: (() -> String?)? = null
+
         @JvmStatic
         @JvmOverloads
         fun init(
@@ -110,7 +113,10 @@ class KAppCrashUtils : Thread.UncaughtExceptionHandler {
                 "Dalvik虚拟机: instructionSet=${mApp!!.dalvikInstructionSet}; is64Bit=${mApp!!.is64BitDalvik}\n" +
                 "堆栈信息: ${e.stackTraceToString()}"
 
-        return mCrashMessage.crashMessage ?: defaultCrashMessage
+        val extra = extraMessageProvider?.invoke()?.trim().orEmpty()
+        val withDiagnostics =
+            if (extra.isEmpty()) defaultCrashMessage else defaultCrashMessage + "\n\n诊断信息:\n" + extra
+        return mCrashMessage.crashMessage ?: withDiagnostics
     }
 
     fun interface CrashCallback {
