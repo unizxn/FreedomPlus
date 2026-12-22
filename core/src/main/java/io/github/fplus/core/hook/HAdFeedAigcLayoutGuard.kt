@@ -6,6 +6,7 @@ import com.freegang.ktutils.log.KLogCat
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.hook.logic.AdFeedAigcLayoutGuard
 import io.github.fplus.core.hook.logic.AigcDiagnosticTrace
+import io.github.fplus.core.hook.logic.AigcProbeTools
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.hookBlockRunning
@@ -44,6 +45,7 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
     private var allowed = 0
     private var lastLogAt = 0L
     private var disabledLogged = false
+    private var firstCallbackLogged = false
 
     override fun setTargetClass(): Class<*> {
         val clazz = findClass(ENUM_CLASS)
@@ -60,7 +62,7 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
             val state = guardState
             trace(
                 TAG,
-                "guard ready host=${hostVersionName()} container=0x${state.containerId.toString(16)} views=${state.requiredViewIds.size} " +
+                "guard ready pid=${android.os.Process.myPid()} process=${AigcProbeTools.processName()} host=${hostVersionName()} container=0x${state.containerId.toString(16)} views=${state.requiredViewIds.size} " +
                     state.requiredViewIds.entries.joinToString(" ") { "${it.key}=0x${it.value.toString(16)}" },
             )
         }
@@ -78,6 +80,10 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
             }
             val state = guardState
             if (params.thisObject !== state.aigcEnum) return
+            if (!firstCallbackLogged) {
+                firstCallbackLogged = true
+                trace(TAG, "selfcheck guardState views=${state.requiredViewIds.size} keys=${state.requiredViewIds.keys.joinToString(",")}")
+            }
             val provider = params.args.firstOrNull()
             if (provider == null) {
                 trace(TAG, "WARN AIGC select without provider host=${hostVersionName()}")
@@ -92,14 +98,30 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
             val skip = AdFeedAigcLayoutGuard.shouldSkip(probe)
             val decision = if (skip) "skip" else "allow"
             val container = rootView.findViewById<View>(state.containerId)
-            val containerDesc = if (container != null) "found@" + System.identityHashCode(container) else "missing"
-            val missingDesc = probe.missingViews.joinToString(",")
+            val llzMethod = AigcProbeTools.resolveLlzMethod(rootView.javaClass.classLoader)
+            val eventType = AigcProbeTools.noArgResult(provider, "getEventType")
+            val pageType = AigcProbeTools.noArgResult(provider, "getPageType")
             trace(
                 TAG,
-                "decision=$decision aweme=${awemeIdOf(provider)} provider=${provider.javaClass.name} " +
-                    "root=${rootView.javaClass.name}@${System.identityHashCode(rootView)} " +
-                    "container=$containerDesc missing=[$missingDesc] host=${hostVersionName()}",
+                "decision=$decision aweme=${awemeIdOf(provider)} provider=${provider.javaClass.name}@${System.identityHashCode(provider)} " +
+                    "eventType=$eventType pageType=$pageType root=${rootView.javaClass.name}@${System.identityHashCode(rootView)} " +
+                    "stack=${AigcProbeTools.callStack()} host=${hostVersionName()}",
             )
+            trace(
+                TAG,
+                "layout " + AigcProbeTools.describeView("w5", container) +
+                    " llzW5=" + AigcProbeTools.llzLookup(llzMethod, rootView, state.containerId),
+            )
+            for ((name, id) in state.requiredViewIds) {
+                val child = container?.findViewById<View>(id)
+                val rootFind = runCatching { rootView.findViewById<View>(id) != null }.getOrDefault(false)
+                trace(
+                    TAG,
+                    "view name=$name id=0x${id.toString(16)} " + AigcProbeTools.describeView(name, child) +
+                        " rootFind=$rootFind llz=" + AigcProbeTools.llzLookup(llzMethod, container, id),
+                )
+            }
+            trace(TAG, "decision-summary missing=[${probe.missingViews.joinToString(",")}] skipped=$skipped allowed=$allowed host=${hostVersionName()}")
             if (skip) {
                 setResult(false)
                 skipped++
@@ -177,8 +199,8 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
     }
 
     private fun trace(tag: String, message: String) {
-        KLogCat.tagI(tag, message)
-        AigcDiagnosticTrace.add(tag, message)
+        runCatching { KLogCat.tagI(tag, message) }
+        runCatching { AigcDiagnosticTrace.add(tag, message) }
     }
 
     private fun hostVersionName(): String = runCatching {
