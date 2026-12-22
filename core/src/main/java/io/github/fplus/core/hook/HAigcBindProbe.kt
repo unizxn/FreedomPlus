@@ -19,9 +19,13 @@ class HAigcBindProbe : BaseHook() {
         private const val PROVIDER_FIELD = "a"
     }
 
-    private var containerId: Int = 0
-    private var requiredViewIds: Map<String, Int> = emptyMap()
-    private var idsReady = false
+    private data class IdConfig(
+        val containerId: Int,
+        val requiredViewIds: Map<String, Int>,
+    )
+
+    /** 同样避开父类构造期间字段被属性初始化器覆盖的问题。 */
+    private lateinit var idConfig: IdConfig
 
     override fun setTargetClass(): Class<*> {
         val clazz = findClass(AIGC_CLASS)
@@ -34,7 +38,7 @@ class HAigcBindProbe : BaseHook() {
     }
 
     override fun onInit() {
-        trace(TAG, "probe ready idsReady=$idsReady ${idSummary()}")
+        trace(TAG, "probe ready idsReady=${::idConfig.isInitialized} ${idSummary()}")
     }
 
     @OnBefore("LJJII")
@@ -78,9 +82,7 @@ class HAigcBindProbe : BaseHook() {
                 check(id != 0) { "missing view id: $name" }
                 ids[name] = id
             }
-            containerId = container
-            requiredViewIds = ids
-            idsReady = true
+            idConfig = IdConfig(container, ids)
         }.onFailure {
             trace(TAG, "WARN probe ids disabled: ${it.javaClass.simpleName}: ${it.message} host=${hostVersionName()}")
         }
@@ -112,20 +114,24 @@ class HAigcBindProbe : BaseHook() {
     private fun describe(rootView: View?): String {
         if (rootView == null) return "rootView=null"
         val base = "root=${rootView.javaClass.name}@${System.identityHashCode(rootView)}"
-        if (!idsReady) return "$base idsReady=false"
-        val container = rootView.findViewById<View>(containerId)
+        if (!::idConfig.isInitialized) return "$base idsReady=false"
+        val config = idConfig
+        val container = rootView.findViewById<View>(config.containerId)
         val containerDesc = if (container == null) "container=missing" else "container=found@${System.identityHashCode(container)}"
-        val present = if (container == null) emptyList() else requiredViewIds.entries
+        val present = if (container == null) emptyList() else config.requiredViewIds.entries
             .filter { container.findViewById<View>(it.value) != null }
             .map { it.key }
-        val missing = if (container == null) AdFeedAigcLayoutGuard.REQUIRED_VIEW_NAMES.toList() else requiredViewIds.entries
+        val missing = if (container == null) AdFeedAigcLayoutGuard.REQUIRED_VIEW_NAMES.toList() else config.requiredViewIds.entries
             .filter { container.findViewById<View>(it.value) == null }
             .map { it.key }
         return "$base $containerDesc present=[${present.joinToString(",")}] missing=[${missing.joinToString(",")}]"
     }
 
-    private fun idSummary(): String = "w5=0x${containerId.toString(16)} " +
-        requiredViewIds.entries.joinToString(" ") { "${it.key}=0x${it.value.toString(16)}" }
+    private fun idSummary(): String = if (!::idConfig.isInitialized) "ids=uninitialized" else {
+        val config = idConfig
+        "w5=0x" + config.containerId.toString(16) + " " +
+            config.requiredViewIds.entries.joinToString(" ") { it.key + "=0x" + it.value.toString(16) }
+    }
 
     private fun hostApplication(): android.app.Application? = runCatching {
         val activityThread = Class.forName("android.app.ActivityThread")

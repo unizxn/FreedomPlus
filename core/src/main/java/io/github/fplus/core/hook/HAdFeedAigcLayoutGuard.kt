@@ -27,10 +27,19 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
         private const val AIGC_FIELD = "AIGC"
     }
 
-    private var aigcEnum: Any? = null
-    private var containerId: Int = 0
-    private var requiredViewIds: Map<String, Int> = emptyMap()
-    private var guardReady = false
+    private data class GuardState(
+        val aigcEnum: Any,
+        val containerId: Int,
+        val requiredViewIds: Map<String, Int>,
+    )
+
+    /**
+     * 不能在被父类构造器回调的 setTargetClass/onInit 中直接写字典型成员：
+     * HookEntity 在父类 init 里调用 setTargetClass，父类构造返回后 Kotlin 属性初始化器
+     * 会把 requiredViewIds 等重新赋成 emptyMap()。用 lateinit 数据类保存解析结果，
+     * 赋值发生在父类构造期间也能保留到后续 hook 回调。
+     */
+    private lateinit var guardState: GuardState
     private var skipped = 0
     private var allowed = 0
     private var lastLogAt = 0L
@@ -47,11 +56,12 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
     }
 
     override fun onInit() {
-        if (guardReady) {
+        if (::guardState.isInitialized) {
+            val state = guardState
             trace(
                 TAG,
-                "guard ready host=${hostVersionName()} container=0x${containerId.toString(16)} views=${requiredViewIds.size} " +
-                    requiredViewIds.entries.joinToString(" ") { "${it.key}=0x${it.value.toString(16)}" },
+                "guard ready host=${hostVersionName()} container=0x${state.containerId.toString(16)} views=${state.requiredViewIds.size} " +
+                    state.requiredViewIds.entries.joinToString(" ") { "${it.key}=0x${it.value.toString(16)}" },
             )
         }
     }
@@ -59,14 +69,15 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
     @OnBefore("LIZ")
     fun onComponentSelectBefore(params: MethodParam) {
         hookBlockRunning(params) {
-            if (!guardReady) {
+            if (!::guardState.isInitialized) {
                 if (!disabledLogged) {
                     disabledLogged = true
                     trace(TAG, "WARN guard not ready, allow without check host=${hostVersionName()}")
                 }
                 return
             }
-            if (params.thisObject !== aigcEnum) return
+            val state = guardState
+            if (params.thisObject !== state.aigcEnum) return
             val provider = params.args.firstOrNull()
             if (provider == null) {
                 trace(TAG, "WARN AIGC select without provider host=${hostVersionName()}")
@@ -77,10 +88,10 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
                 trace(TAG, "WARN AIGC rootView unavailable provider=${provider.javaClass.name} aweme=${awemeIdOf(provider)} host=${hostVersionName()}")
                 return
             }
-            val probe = probe(rootView)
+            val probe = probe(state, rootView)
             val skip = AdFeedAigcLayoutGuard.shouldSkip(probe)
             val decision = if (skip) "skip" else "allow"
-            val container = rootView.findViewById<View>(containerId)
+            val container = rootView.findViewById<View>(state.containerId)
             val containerDesc = if (container != null) "found@" + System.identityHashCode(container) else "missing"
             val missingDesc = probe.missingViews.joinToString(",")
             trace(
@@ -112,17 +123,10 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
                 check(id != 0) { "missing view id: $name" }
                 viewIds[name] = id
             }
-            aigcEnum = enumValue
-            containerId = resolvedContainer
-            requiredViewIds = viewIds
-            guardReady = true
-            val idSummary = "w5=0x" + containerId.toString(16) + " views=" + requiredViewIds.entries.joinToString(",") { it.key + "=0x" + it.value.toString(16) }
+            guardState = GuardState(enumValue, resolvedContainer, viewIds)
+            val idSummary = "w5=0x" + resolvedContainer.toString(16) + " views=" + viewIds.entries.joinToString(",") { it.key + "=0x" + it.value.toString(16) }
             trace(TAG, "resolved ids via resources $idSummary")
         }.onFailure { error ->
-            aigcEnum = null
-            containerId = 0
-            requiredViewIds = emptyMap()
-            guardReady = false
             trace(
                 TAG,
                 "WARN guard disabled (fail-open): ${error.javaClass.simpleName}: ${error.message} host=${hostVersionName()}",
@@ -151,10 +155,10 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
         method.invoke(provider) as? View
     }.getOrNull()
 
-    private fun probe(rootView: View): AdFeedAigcLayoutGuard.LayoutProbe {
-        val container = rootView.findViewById<View>(containerId)
+    private fun probe(state: GuardState, rootView: View): AdFeedAigcLayoutGuard.LayoutProbe {
+        val container = rootView.findViewById<View>(state.containerId)
             ?: return AdFeedAigcLayoutGuard.LayoutProbe(containerPresent = false, missingViews = emptyList())
-        val missing = requiredViewIds.entries
+        val missing = state.requiredViewIds.entries
             .filter { container.findViewById<View>(it.value) == null }
             .map { it.key }
         return AdFeedAigcLayoutGuard.LayoutProbe(containerPresent = true, missingViews = missing)
