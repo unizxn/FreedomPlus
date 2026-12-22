@@ -113,7 +113,7 @@ class KAppCrashUtils : Thread.UncaughtExceptionHandler {
                 "Dalvik虚拟机: instructionSet=${mApp!!.dalvikInstructionSet}; is64Bit=${mApp!!.is64BitDalvik}\n" +
                 "堆栈信息: ${e.stackTraceToString()}"
 
-        val extra = extraMessageProvider?.invoke()?.trim().orEmpty()
+        val extra = runCatching { extraMessageProvider?.invoke() }.getOrNull()?.trim().orEmpty()
         val withDiagnostics =
             if (extra.isEmpty()) defaultCrashMessage else defaultCrashMessage + "\n\n诊断信息:\n" + extra
         return mCrashMessage.crashMessage ?: withDiagnostics
