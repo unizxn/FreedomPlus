@@ -470,52 +470,55 @@ internal object MatTrace {
     }
 
     private fun hitTestAndOverlays(start: View?, rootView: View) {
-        val pts = ArrayList<Pair<Int, Int>>()
+        var ccx = 1101
+        var ccy = 2385
         if (start != null) {
             runCatching {
                 val a = IntArray(2)
                 start.getLocationOnScreen(a)
-                pts.add(Pair(a[0] + start.width / 2, a[1] + start.height / 2))
+                ccx = a[0] + start.width / 2
+                ccy = a[1] + start.height / 2
             }
         }
-        pts.add(Pair(1101, 2385))
-        val uniq = ArrayList<Pair<Int, Int>>()
-        for (pt in pts) {
-            var dup = false
-            for (u in uniq) { if (Math.abs(u.first - pt.first) < 30 && Math.abs(u.second - pt.second) < 30) dup = true }
-            if (!dup) uniq.add(pt)
-        }
-
         val stack = java.util.ArrayDeque<View>()
         stack.addLast(rootView)
         var guard = 0
+        var seq = 0
         var hits = 0
-        while (!stack.isEmpty() && guard < 8000 && hits < 90) {
+        while (!stack.isEmpty() && guard < 8000 && hits < 160) {
             guard++
             val v = stack.removeLast()
-            if (v.width >= 6 && v.height >= 6) {
-                runCatching {
-                    val r = Rect()
-                    v.getGlobalVisibleRect(r)
-                    for (pt in uniq) {
-                        // 扩大 24px 容差覆盖屏幕缩放边界
-                        val overlap = !(r.right < pt.first - 24 || r.left > pt.first + 24 || r.bottom < pt.second - 24 || r.top > pt.second + 24)
-                        if (overlap) {
-                            // 排除整屏大背景容器噪音，除非它自身是 ImageView 或 alpha/层级异常
-                            val area = (r.right - r.left).toLong() * (r.bottom - r.top).toLong()
-                            val isImg = v is ImageView
-                            if (area <= 700000L || isImg) {
-                            hits++
-                            val d = if (isImg) (v as ImageView).drawable else null
-                            val fg = v.foreground
-                            val info = tagOf(v) + " shown=" + v.isShown + " vis=" + v.visibility +
-                                " a=" + f(v.alpha) + " effA=" + f(effAlpha(v)) + " inStart=" + isUnderView(v, start) +
-                                " r=" + r.left + "," + r.top + "," + r.right + "," + r.bottom
-                            val dInfo = (if (d != null) " d=" + d.javaClass.simpleName + ":" + d.alpha else "") +
-                                (if (fg != null) " fg=" + fg.javaClass.simpleName + ":" + fg.alpha else "")
-                            XplerLog.d("[MAT] HIT " + info + " shownRect=" + v.isShown + dInfo)
-                            }
-                        }
+            val r = Rect()
+            val okRect = runCatching { v.getGlobalVisibleRect(r) }.getOrDefault(false)
+            val rw = r.width()
+            val rh = r.height()
+            if (okRect && rw > 0 && rh > 0) {
+                val hit1 = !(r.right < ccx - 16 || r.left > ccx + 16 || r.bottom < ccy - 16 || r.top > ccy + 16)
+                val hit2 = !(r.right < 1101 - 16 || r.left > 1101 + 16 || r.bottom < 2385 - 16 || r.top > 2385 + 16)
+                val midX = (r.left + r.right) / 2
+                val midY = (r.top + r.bottom) / 2
+                val near = (Math.abs(midX - ccx) < 240 && Math.abs(midY - ccy) < 240) ||
+                    (Math.abs(midX - 1101) < 240 && Math.abs(midY - 2385) < 240)
+                if (hit1 || hit2 || (near && v is ImageView)) {
+                    hits++
+                    seq++
+                    runCatching {
+                        val d = if (v is ImageView) v.drawable else null
+                        val fg = v.foreground
+                        val bg = v.background
+                        val dInfo = (if (d != null) " d=" + d.javaClass.simpleName + ":" + d.alpha else "") +
+                            (if (fg != null) " fg=" + fg.javaClass.simpleName + ":" + fg.alpha else "") +
+                            (if (bg != null) " bg=" + bg.javaClass.simpleName + ":" + bg.alpha else "")
+                        val kind = if (hit1 || hit2) "CENTER" else "NEAR"
+                        XplerLog.d(
+                            "[MAT] HIT seq=" + seq + " kind=" + kind +
+                                " " + tagOf(v) + " cls=" + v.javaClass.name +
+                                " shown=" + v.isShown + " vis=" + v.visibility +
+                                " a=" + f(v.alpha) + " effA=" + f(effAlpha(v)) +
+                                " z=" + f(v.z) + " lt=" + v.layerType +
+                                " inStart=" + isUnderView(v, start) +
+                                " r=" + r.left + "," + r.top + "," + r.right + "," + r.bottom + dInfo
+                        )
                     }
                 }
             }
