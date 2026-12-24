@@ -79,6 +79,8 @@ class HVideoViewHolder : BaseHook() {
 
     private var onDrawMaps = mutableMapOf<String, ViewTreeObserver.OnPreDrawListener?>()
 
+    private var matSeqCounter = 0L
+
     /**
      * 已经命中关键字、被隐藏过的控件。
      *
@@ -134,6 +136,8 @@ class HVideoViewHolder : BaseHook() {
         }
 
         val key = Integer.toHexString(System.identityHashCode(view))
+        val myMatId = ++matSeqCounter
+        XplerLog.d("[MAT] ADD myMatId=$myMatId cH=${MatTrace.h(view)} cls=${view.javaClass.simpleName} attached=${view.isAttachedToWindow} vto=${MatTrace.h(view.viewTreeObserver)} vtoAlive=${view.viewTreeObserver.isAlive} mapSizeBefore=${onDrawMaps.size}")
 
         // 右侧栏 / 左侧简介块只解析有限次，避免每帧 DFS
         var railView: View? = null
@@ -153,8 +157,13 @@ class HVideoViewHolder : BaseHook() {
         var isNeatMode = false
         var neatModeState = false
 
+        var matFrames = 0L
+        var matLastBeat = 0L
+        var matLastFrames = 0L
         onDrawMaps.putIfAbsent(key, ViewTreeObserver.OnPreDrawListener {
             val frameAt = SystemClock.uptimeMillis()
+            matFrames++
+            MatTrace.inModuleWrite.set(false)
             if (frameAt - lastConfigReadAt >= 500L) {
                 lastConfigReadAt = frameAt
                 isTranslucent = config.isTranslucent
@@ -183,6 +192,7 @@ class HVideoViewHolder : BaseHook() {
                     // 只压"控件本身"，不再压 PenetrateTouchRelativeLayout：
                     // 那个容器把视频画面也包在里面，压它会把整条视频一起变暗
                     // （用户反馈的「首页亮度明显低于状态栏」就是它造成的）。
+                    MatTrace.inModuleWrite.set(true)
                     if (rail.alpha != railValue) rail.alpha = railValue
                     rail.getBrotherViewAt(1)?.let { music ->
                         if (music.alpha != railValue) music.alpha = railValue
@@ -224,6 +234,22 @@ class HVideoViewHolder : BaseHook() {
                             slot.alpha = leftValue
                         }
                     }
+                    MatTrace.inModuleWrite.set(false)
+
+                    runCatching {
+                        val nowMs = SystemClock.uptimeMillis()
+                        if (nowMs - matLastBeat >= 1000L) {
+                            val deltaFrames = matFrames - matLastFrames
+                            matLastBeat = nowMs
+                            matLastFrames = matFrames
+                            val mNow = rail.getBrotherViewAt(1)
+                            val mA = if (mNow != null) MatTrace.f(mNow.alpha) else "na"
+                            val mEff = if (mNow != null) MatTrace.f(MatTrace.effAlpha(mNow)) else "na"
+                            val mId = if (mNow != null) MatTrace.h(mNow) else "0"
+                            XplerLog.d("[MAT] BEAT myMatId=$myMatId mapL=${MatTrace.h(onDrawMaps[key])} framesDelta=$deltaFrames totalFrames=$matFrames cH=${MatTrace.h(view)} cAttached=${view.isAttachedToWindow} vto=${MatTrace.h(view.viewTreeObserver)} vtoAlive=${view.viewTreeObserver.isAlive} isTrans=$isTranslucent railValue=$railValue leftValue=$leftValue railH=${MatTrace.h(rail)} railA=${MatTrace.f(rail.alpha)} railEffA=${MatTrace.f(MatTrace.effAlpha(rail))} musicH=$mId musicA=$mA musicEffA=$mEff playing=${HPlayerController.isPlaying}")
+                            MatTrace.snapshot("beat", mNow, view.rootView)
+                        }
+                    }
                 }
             }
 
@@ -248,6 +274,7 @@ class HVideoViewHolder : BaseHook() {
         })
 
         view.viewTreeObserver.addOnPreDrawListener(onDrawMaps[key])
+        runCatching { XplerLog.d("[MAT] ADD_DONE myMatId=$myMatId cH=${MatTrace.h(view)} mapL=${MatTrace.h(onDrawMaps[key])} vto=${MatTrace.h(view.viewTreeObserver)} mapSize=${onDrawMaps.size} mapKeys=${onDrawMaps.keys.joinToString(",")}") }
     }
 
     private fun removeOnDraw(view: View?) {
@@ -258,6 +285,7 @@ class HVideoViewHolder : BaseHook() {
 
         val key = Integer.toHexString(System.identityHashCode(view))
         view.viewTreeObserver.removeOnPreDrawListener(onDrawMaps[key])
+        runCatching { XplerLog.d("[MAT] UNREG cH=${MatTrace.h(view)} key=$key mapL=${MatTrace.h(onDrawMaps[key])} curVto=${MatTrace.h(view.viewTreeObserver)} vtoAlive=${view.viewTreeObserver.isAlive} attached=${view.isAttachedToWindow} mapSize=${onDrawMaps.size}") }
     }
 
     /** 给视频项根 View 挂一次布局监听，保证药丸刚变可见、还没画出来就被处理掉 */
@@ -709,6 +737,7 @@ class HVideoViewHolder : BaseHook() {
         val leftValue = values[1].coerceIn(0, 100) / 100f
         val railValue = values[2].coerceIn(0, 100) / 100f
 
+        MatTrace.inModuleWrite.set(true)
         if (view.alpha != railValue) view.alpha = railValue
         view.getBrotherViewAt(1)?.let { music ->
             if (music.alpha != railValue) music.alpha = railValue
@@ -718,6 +747,7 @@ class HVideoViewHolder : BaseHook() {
         for (intro in intros) {
             if (intro.alpha != leftValue) intro.alpha = leftValue
         }
+        MatTrace.inModuleWrite.set(false)
 
         XplerLog.d(
             "Alpha",
@@ -725,6 +755,10 @@ class HVideoViewHolder : BaseHook() {
                     "intros=${intros.joinToString { it.javaClass.simpleName + '#' + it.id + '@' + it.alpha }} " +
                     "introAlpha=$leftValue"
         )
+        runCatching {
+            val b1 = view.getBrotherViewAt(1)
+            XplerLog.d("[MAT] APPLY railH=${MatTrace.h(view)} railA=${MatTrace.f(view.alpha)} railValue=$railValue leftValue=$leftValue brother1H=${MatTrace.h(b1)} brother1Cls=${b1?.javaClass?.simpleName ?: "null"} brother1A=${if (b1 != null) MatTrace.f(b1.alpha) else "na"}")
+        }
     }
 
     /** 底 bar 槽位（id 名 bs）：相关搜索 / 上升热点那一行，不在简介块里 */
@@ -892,6 +926,8 @@ class HVideoViewHolder : BaseHook() {
     fun bindAfter(params: MethodParam) {
         hookBlockRunning(params) {
             refreshOptionBar(params)
+            val matC = getWidgetContainer(params)
+            XplerLog.d("[MAT] LC bind h=${MatTrace.h(params.thisObject)} m=${params.method.name} cH=${MatTrace.h(matC)}")
         }.onFailure {
             XplerLog.e(it)
         }
@@ -902,6 +938,7 @@ class HVideoViewHolder : BaseHook() {
         hookBlockRunning(params) {
             // XplerLog.d("long: $long")
             refreshOptionBar(params)
+            XplerLog.d("[MAT] LC startStayTime h=${MatTrace.h(params.thisObject)}")
         }.onFailure {
             XplerLog.e(it)
         }
@@ -914,6 +951,7 @@ class HVideoViewHolder : BaseHook() {
             val container = getWidgetContainer(params)
             addOnDraw(container)
             refreshOptionBar(params)
+            XplerLog.d("[MAT] LC selected h=${MatTrace.h(params.thisObject)} index=$index cH=${MatTrace.h(container)}")
         }.onFailure {
             XplerLog.e(it)
         }
@@ -925,6 +963,7 @@ class HVideoViewHolder : BaseHook() {
             // XplerLog.d("onViewHolderUnSelected")
             val container = getWidgetContainer(params)
             removeOnDraw(container)
+            XplerLog.d("[MAT] LC unselected h=${MatTrace.h(params.thisObject)} cH=${MatTrace.h(container)}")
         }.onFailure {
             XplerLog.e(it)
         }
@@ -935,6 +974,7 @@ class HVideoViewHolder : BaseHook() {
         hookBlockRunning(params) {
             val container = getWidgetContainer(params)
             removeOnDraw(container)
+            XplerLog.d("[MAT] LC onPauseBefore_clear h=${MatTrace.h(params.thisObject)} cH=${MatTrace.h(container)} mapSizeBeforeClear=${onDrawMaps.size}")
             onDrawMaps.clear()
             keywordTargets.removeAll { !it.isAttachedToWindow }
             pruneKeywordLayoutScans()
@@ -951,6 +991,7 @@ class HVideoViewHolder : BaseHook() {
             changeFeedRightScaleView(params)
             hideKeywordBlocks(params)
             addAutoPlayButtonView(params)
+            XplerLog.d("[MAT] LC onResume h=${MatTrace.h(params.thisObject)} cH=${MatTrace.h(container)} mapSize=${onDrawMaps.size}")
         }.onFailure {
             XplerLog.e(it)
         }

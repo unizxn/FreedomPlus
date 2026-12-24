@@ -1,5 +1,6 @@
 package io.github.fplus.core.hook
 
+import android.os.SystemClock
 import androidx.core.view.isVisible
 import com.freegang.extension.findFieldGetValue
 import com.freegang.extension.findMethodInvoke
@@ -35,6 +36,7 @@ class HPlayerController : BaseHook() {
             // XplerLog.d("onPlaying: $aid")
             playingAid = aid
             isPlaying = true
+            XplerLog.d("[MAT] PSTATE src=onPlaying aid=$aid playingAid=$playingAid isPlaying=$isPlaying t=${SystemClock.uptimeMillis()}")
             // callOpenCleanMode(params, true)
         }.onFailure {
             XplerLog.e(it)
@@ -47,6 +49,7 @@ class HPlayerController : BaseHook() {
             // XplerLog.d("onResumePlay: $aid")
             playingAid = aid
             isPlaying = true
+            XplerLog.d("[MAT] PSTATE src=onResumePlay aid=$aid playingAid=$playingAid isPlaying=$isPlaying t=${SystemClock.uptimeMillis()}")
             // callOpenCleanMode(params, true)
         }.onFailure {
             XplerLog.e(it)
@@ -61,6 +64,7 @@ class HPlayerController : BaseHook() {
                 isPlaying = false
                 // callOpenCleanMode(params, false)
             }
+            XplerLog.d("[MAT] PSTATE src=onPausePlay aid=$aid playingAid=$playingAid isPlaying=$isPlaying t=${SystemClock.uptimeMillis()}")
         }.onFailure {
             XplerLog.e(it)
         }

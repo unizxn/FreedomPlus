@@ -87,6 +87,7 @@ class DouYinMain(private val app: Application) {
                     HMainTabStripScrollView()
                     HFlippableViewPager()
                     HPlayerController()
+                    HMusicAlphaTrace()
                     HPenetrateTouchRelativeLayout()
                     HInteractStickerParent()
                     HGifEmojiDetailActivity()
