@@ -1,6 +1,7 @@
 package io.github.fplus.core.hook
 
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.SystemClock
@@ -452,6 +453,115 @@ internal object MatTrace {
                     }
                 }
             }
+            runCatching { hitTestAndOverlays(start, rootView) }
         }
+    }
+
+    private fun isUnderView(v: View, anc: View?): Boolean {
+        if (anc == null) return false
+        var p: View? = v
+        var lv = 0
+        while (p != null && lv < 20) {
+            if (p === anc) return true
+            p = p.parent as? View
+            lv++
+        }
+        return false
+    }
+
+    private fun hitTestAndOverlays(start: View?, rootView: View) {
+        val pts = ArrayList<Pair<Int, Int>>()
+        if (start != null) {
+            runCatching {
+                val a = IntArray(2)
+                start.getLocationOnScreen(a)
+                pts.add(Pair(a[0] + start.width / 2, a[1] + start.height / 2))
+            }
+        }
+        pts.add(Pair(1101, 2385))
+        val uniq = ArrayList<Pair<Int, Int>>()
+        for (pt in pts) {
+            var dup = false
+            for (u in uniq) { if (Math.abs(u.first - pt.first) < 30 && Math.abs(u.second - pt.second) < 30) dup = true }
+            if (!dup) uniq.add(pt)
+        }
+
+        val stack = java.util.ArrayDeque<View>()
+        stack.addLast(rootView)
+        var guard = 0
+        var hits = 0
+        while (!stack.isEmpty() && guard < 8000 && hits < 90) {
+            guard++
+            val v = stack.removeLast()
+            if (v.width >= 6 && v.height >= 6) {
+                runCatching {
+                    val r = Rect()
+                    v.getGlobalVisibleRect(r)
+                    for (pt in uniq) {
+                        // 扩大 24px 容差覆盖屏幕缩放边界
+                        val overlap = !(r.right < pt.first - 24 || r.left > pt.first + 24 || r.bottom < pt.second - 24 || r.top > pt.second + 24)
+                        if (overlap) {
+                            // 排除整屏大背景容器噪音，除非它自身是 ImageView 或 alpha/层级异常
+                            val area = (r.right - r.left).toLong() * (r.bottom - r.top).toLong()
+                            val isImg = v is ImageView
+                            if (area <= 700000L || isImg) {
+                            hits++
+                            val d = if (isImg) (v as ImageView).drawable else null
+                            val fg = v.foreground
+                            val info = tagOf(v) + " shown=" + v.isShown + " vis=" + v.visibility +
+                                " a=" + f(v.alpha) + " effA=" + f(effAlpha(v)) + " inStart=" + isUnderView(v, start) +
+                                " r=" + r.left + "," + r.top + "," + r.right + "," + r.bottom
+                            val dInfo = (if (d != null) " d=" + d.javaClass.simpleName + ":" + d.alpha else "") +
+                                (if (fg != null) " fg=" + fg.javaClass.simpleName + ":" + fg.alpha else "")
+                            XplerLog.d("[MAT] HIT " + info + " shownRect=" + v.isShown + dInfo)
+                            }
+                        }
+                    }
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in v.childCount - 1 downTo 0) {
+                    val ch = v.getChildAt(i)
+                    if (ch != null) stack.addLast(ch)
+                }
+            }
+        }
+
+        // 检查 rootView 与 start 祖先链上的 ViewOverlay 内容（只读反射，不存在则不创建）
+        val overlayChecked = java.util.Collections.newSetFromMap(java.util.WeakHashMap<View, Boolean>())
+        fun checkOv(view: View?) {
+            if (view == null) return
+            if (!overlayChecked.add(view)) return
+            runCatching {
+                val f = View::class.java.getDeclaredField("mOverlay")
+                f.isAccessible = true
+                val ovObj = f.get(view) ?: return
+                for (fld in ovObj.javaClass.declaredFields) {
+                    runCatching {
+                        fld.isAccessible = true
+                        val valObj = fld.get(ovObj) ?: return@runCatching
+                        if (valObj is Drawable) {
+                            XplerLog.d("[MAT] OVL_DRAW vH=" + h(view) + " cls=" + view.javaClass.simpleName + " dCls=" + valObj.javaClass.name + " dA=" + valObj.alpha + " shown=" + view.isShown)
+                        } else if (valObj is java.util.List<*>) {
+                            val sz = valObj.size
+                            if (sz > 0) {
+                                val items = valObj.take(5).joinToString(",") { e -> e?.javaClass?.simpleName + ":" + (e as? Drawable)?.alpha }
+                                XplerLog.d("[MAT] OVL_LIST vH=" + h(view) + " cls=" + view.javaClass.simpleName + " sz=" + sz + " items=" + items + " shown=" + view.isShown)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (start != null) {
+            var cur: View? = start
+            var lv = 0
+            while (cur != null && lv < 12) {
+                checkOv(cur)
+                cur = cur.parent as? View
+                lv++
+            }
+        }
+        checkOv(rootView)
     }
 }
