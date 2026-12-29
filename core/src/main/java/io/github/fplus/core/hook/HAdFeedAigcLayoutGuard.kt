@@ -15,11 +15,12 @@ import io.github.xpler.core.proxy.MethodParam
 /**
  * 【AIGC 组件加载前布局检查】
  *
- * 40.3.0 实测：AIGC 组件按广告数据被选中，但转发布局缺少 oul/oog/g0w 等必需子 View，
- * 绑定后会抛 NPE。这里在 AdFeedComponentEnum.LIZ(provider) 进入缓存判定前检查
- * provider.getRootView()：布局缺容器/必需子 View 时仅把 AIGC 枚举判定短路为 false，
- * 不创建/绑定 AIGC 组件，其它组件与 ViewHolder 绑定流程继续。
- * @OnBefore 在 AbstractC1715880ulL.LIZ 之前执行，避免按 Aweme 缓存布局相关结果。
+ * 41.5.0（41509900）反编译：AIGC 组件按广告数据被选中，但转发布局缺少容器 wj 或
+ * omm/4tm/6v=/ogv/4jk/gz3 等必需子 View，绑定（onBind LJJI）后会抛 NPE。
+ * 这里在 AdFeedComponentEnum.LIZ(provider) 进入缓存判定前检查 provider.getRootView()：
+ * 布局缺容器/必需子 View 时仅把 AIGC 枚举判定短路为 false，不创建/绑定 AIGC 组件，
+ * 其它组件与 ViewHolder 绑定流程继续。
+ * @OnBefore 在 C0TgP.LIZ 之前执行，避免按 Aweme 缓存布局相关结果。
  */
 class HAdFeedAigcLayoutGuard : BaseHook() {
     companion object {
@@ -109,8 +110,8 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
             )
             trace(
                 TAG,
-                "layout " + AigcProbeTools.describeView("w5", container) +
-                    " llzW5=" + AigcProbeTools.llzLookup(llzMethod, rootView, state.containerId),
+                "layout " + AigcProbeTools.describeView(AdFeedAigcLayoutGuard.CONTAINER_NAME, container) +
+                    " llzContainer=" + AigcProbeTools.llzLookup(llzMethod, rootView, state.containerId),
             )
             for ((name, id) in state.requiredViewIds) {
                 val child = container?.findViewById<View>(id)
@@ -146,7 +147,7 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
                 viewIds[name] = id
             }
             guardState = GuardState(enumValue, resolvedContainer, viewIds)
-            val idSummary = "w5=0x" + resolvedContainer.toString(16) + " views=" + viewIds.entries.joinToString(",") { it.key + "=0x" + it.value.toString(16) }
+            val idSummary = "${AdFeedAigcLayoutGuard.CONTAINER_NAME}=0x" + resolvedContainer.toString(16) + " views=" + viewIds.entries.joinToString(",") { it.key + "=0x" + it.value.toString(16) }
             trace(TAG, "resolved ids via resources $idSummary")
         }.onFailure { error ->
             trace(
@@ -156,10 +157,14 @@ class HAdFeedAigcLayoutGuard : BaseHook() {
         }
     }
 
-    /** 通过宿主资源表实际 entry 名解析 ID；解析失败返回 0，由上层 fail-open。 */
-    private fun resolveId(app: android.app.Application, name: String): Int = runCatching {
-        app.resources.getIdentifier(name, "id", app.packageName)
-    }.getOrDefault(0)
+    /** 通过宿主资源表实际 entry 名解析 ID，失败时用 41.5.0 实测 ID 兜底；仍失败返回 0，由上层 fail-open。 */
+    private fun resolveId(app: android.app.Application, name: String): Int {
+        val resolved = runCatching {
+            app.resources.getIdentifier(name, "id", app.packageName)
+        }.getOrDefault(0)
+        if (resolved != 0) return resolved
+        return AdFeedAigcLayoutGuard.FALLBACK_IDS[name] ?: 0
+    }
 
     private fun hostApplication(): android.app.Application? = runCatching {
         val activityThread = Class.forName("android.app.ActivityThread")

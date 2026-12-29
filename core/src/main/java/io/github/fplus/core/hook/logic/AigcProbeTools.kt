@@ -51,10 +51,13 @@ object AigcProbeTools {
             " parent=" + parentHash + " " + lpDesc
     }
 
-    /** 宿主实际使用的视图查找包装方法 X.0Xxo.LLZLLLL(int, View)。 */
+    /** 宿主实际使用的视图查找包装：41.5.0 为 com.GlobalProxyLancet.E(int, View)，旧版为 X.0Xxo.LLZLLLL(int, View)。 */
     fun resolveLlzMethod(loader: ClassLoader?): Method? = runCatching {
         val cl = Class.forName("X.0Xxo", false, loader)
         cl.getMethod("LLZLLLL", Int::class.javaPrimitiveType!!, View::class.java).apply { isAccessible = true }
+    }.getOrNull() ?: runCatching {
+        val cl = Class.forName("com.GlobalProxyLancet", false, loader)
+        cl.getMethod("E", Int::class.javaPrimitiveType!!, View::class.java).apply { isAccessible = true }
     }.getOrNull()
 
     fun llzLookup(method: Method?, root: View?, id: Int): String {

@@ -13,7 +13,7 @@ import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.proxy.MethodParam
 import java.util.IdentityHashMap
 
-/** 临时诊断探针：不吞异常、不改变 LJJII 行为，记录 bind/lifecycle 全量现场。 */
+/** 临时诊断探针：不吞异常、不改变 LJJI（41.5.0 onBind）行为，记录 bind/lifecycle 全量现场。 */
 class HAigcBindProbe : BaseHook() {
     companion object {
         private const val TAG = "HAigcBindProbe"
@@ -48,7 +48,7 @@ class HAigcBindProbe : BaseHook() {
         )
     }
 
-    @OnBefore("LJJII")
+    @OnBefore("LJJI")
     fun onBindBefore(params: MethodParam) {
         runCatching {
             val component = params.thisObject
@@ -67,7 +67,7 @@ class HAigcBindProbe : BaseHook() {
             val rootView = rootViewOfProvider(provider)
             trace(
                 TAG,
-                "LJJII BEFORE bind#$bindIndex component=${component?.javaClass?.name}@${hash(component)} " +
+                "LJJI BEFORE bind#$bindIndex component=${component?.javaClass?.name}@${hash(component)} " +
                     "provider=${provider?.javaClass?.name}@${hash(provider)} root=${rootView?.javaClass?.name}@${hash(rootView)} " +
                     "stack=${AigcProbeTools.callStack()}",
             )
@@ -78,7 +78,7 @@ class HAigcBindProbe : BaseHook() {
         }.onFailure { XplerLog.e(it) }
     }
 
-    @OnAfter("LJJII")
+    @OnAfter("LJJI")
     fun onBindAfter(params: MethodParam) {
         runCatching {
             val throwable = params.throwable ?: return
@@ -89,11 +89,11 @@ class HAigcBindProbe : BaseHook() {
             val suppressed = throwable.suppressed?.joinToString(",") { it.javaClass.name + ":" + it.message } ?: ""
             trace(
                 TAG,
-                "LJJII AFTER throwable=${throwable.javaClass.name} message=${throwable.message} " +
+                "LJJI AFTER throwable=${throwable.javaClass.name} message=${throwable.message} " +
                     "cause=${cause?.javaClass?.name}:${cause?.message} suppressed=[$suppressed] " +
                     "root=${rootView?.javaClass?.name}@${hash(rootView)}",
             )
-            trace(TAG, "LJJII STACK " + throwable.stackTraceToString())
+            trace(TAG, "LJJI STACK " + throwable.stackTraceToString())
             logSnapshot(component, provider, rootView, "AFTER")
         }.onFailure { XplerLog.e(it) }
     }
@@ -108,14 +108,14 @@ class HAigcBindProbe : BaseHook() {
         lifecycleLog("SELECT AFTER", params)
     }
 
-    @OnBefore("LJJIJLIJ")
+    @OnBefore("LJJIJIL")
     fun onUnbindBefore(params: MethodParam) {
-        lifecycleLog("UNBIND BEFORE", params)
+        lifecycleLog("LJJIJIL BEFORE", params)
     }
 
-    @OnAfter("LJJIJLIJ")
+    @OnAfter("LJJIJIL")
     fun onUnbindAfter(params: MethodParam) {
-        lifecycleLog("UNBIND AFTER", params)
+        lifecycleLog("LJJIJIL AFTER", params)
     }
 
     private fun lifecycleLog(event: String, params: MethodParam) {
@@ -176,7 +176,7 @@ class HAigcBindProbe : BaseHook() {
         trace(
             TAG,
             "snapshot[$phase] container componentContainer=${AigcProbeTools.describeView("cc", compContainer)} " +
-                "status=$containerStatus rootW5=${AigcProbeTools.describeView("w5", rootW5)} " +
+                "status=$containerStatus rootContainer=${AigcProbeTools.describeView(AdFeedAigcLayoutGuard.CONTAINER_NAME, rootW5)} " +
                 "same=${compContainer === rootW5} llzW5=${AigcProbeTools.llzLookup(llzMethod, rootView, config.containerId)} " +
                 AigcProbeTools.childSummary(effectiveContainer),
         )
@@ -215,11 +215,11 @@ class HAigcBindProbe : BaseHook() {
     private fun resolveIds() {
         runCatching {
             val app = AigcProbeTools.hostApplication() ?: error("host application unavailable")
-            val container = app.resources.getIdentifier(AdFeedAigcLayoutGuard.CONTAINER_NAME, "id", app.packageName)
+            val container = resolveId(app, AdFeedAigcLayoutGuard.CONTAINER_NAME)
             check(container != 0) { "missing container id: ${AdFeedAigcLayoutGuard.CONTAINER_NAME}" }
             val ids = LinkedHashMap<String, Int>()
             for (name in AdFeedAigcLayoutGuard.REQUIRED_VIEW_NAMES) {
-                val id = app.resources.getIdentifier(name, "id", app.packageName)
+                val id = resolveId(app, name)
                 check(id != 0) { "missing view id: $name" }
                 ids[name] = id
             }
@@ -227,6 +227,14 @@ class HAigcBindProbe : BaseHook() {
         }.onFailure {
             trace(TAG, "WARN probe ids disabled: ${it.javaClass.simpleName}: ${it.message} host=${hostVersionName()}")
         }
+    }
+
+    private fun resolveId(app: android.app.Application, name: String): Int {
+        val resolved = runCatching {
+            app.resources.getIdentifier(name, "id", app.packageName)
+        }.getOrDefault(0)
+        if (resolved != 0) return resolved
+        return AdFeedAigcLayoutGuard.FALLBACK_IDS[name] ?: 0
     }
 
     private fun providerOf(component: Any?): Any? = AigcProbeTools.findFieldValue(component, PROVIDER_FIELD)
@@ -242,7 +250,7 @@ class HAigcBindProbe : BaseHook() {
     private fun containerLookup(component: Any?): Pair<View?, String> {
         if (component == null) return null to "component=null"
         return runCatching {
-            val method = component.javaClass.getMethod("LJJJLIIL")
+            val method = component.javaClass.getMethod("LJJJLZIJ")
             val view = method.invoke(component) as? View
             if (view == null) null to "null" else view to "ok"
         }.getOrElse { e ->
@@ -263,7 +271,7 @@ class HAigcBindProbe : BaseHook() {
 
     private fun idSummary(): String = if (!::idConfig.isInitialized) "ids=uninitialized" else {
         val config = idConfig
-        "w5=0x" + config.containerId.toString(16) + " " +
+        AdFeedAigcLayoutGuard.CONTAINER_NAME + "=0x" + config.containerId.toString(16) + " " +
             config.requiredViewIds.entries.joinToString(" ") { it.key + "=0x" + it.value.toString(16) }
     }
 

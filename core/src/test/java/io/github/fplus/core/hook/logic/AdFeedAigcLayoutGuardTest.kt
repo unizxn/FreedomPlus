@@ -15,7 +15,7 @@ class AdFeedAigcLayoutGuardTest {
     @Test
     fun missing_container_is_skipped() {
         assertTrue(AdFeedAigcLayoutGuard.shouldSkip(AdFeedAigcLayoutGuard.LayoutProbe(false, emptyList())))
-        assertTrue(AdFeedAigcLayoutGuard.shouldSkip(AdFeedAigcLayoutGuard.LayoutProbe(false, listOf("oul"))))
+        assertTrue(AdFeedAigcLayoutGuard.shouldSkip(AdFeedAigcLayoutGuard.LayoutProbe(false, listOf("omm"))))
     }
 
     @Test
@@ -32,7 +32,7 @@ class AdFeedAigcLayoutGuardTest {
     fun multiple_missing_views_are_skipped() {
         assertTrue(
             AdFeedAigcLayoutGuard.shouldSkip(
-                AdFeedAigcLayoutGuard.LayoutProbe(true, listOf("oul", "oog", "g0w")),
+                AdFeedAigcLayoutGuard.LayoutProbe(true, listOf("omm", "4tm", "6v=")),
             ),
         )
     }
@@ -43,10 +43,18 @@ class AdFeedAigcLayoutGuardTest {
     }
 
     @Test
-    fun required_views_include_all_40_3_0_aigc_children() {
+    fun required_views_include_all_41_5_0_aigc_children() {
         assertEquals(
-            setOf("oul", "oog", "g0w", "5a2", "7f6", "44c"),
+            setOf("omm", "4tm", "6v=", "ogv", "4jk", "gz3"),
             AdFeedAigcLayoutGuard.REQUIRED_VIEW_NAMES.toSet(),
+        )
+    }
+
+    @Test
+    fun fallback_ids_cover_container_and_all_required_views() {
+        assertEquals(
+            setOf(AdFeedAigcLayoutGuard.CONTAINER_NAME) + AdFeedAigcLayoutGuard.REQUIRED_VIEW_NAMES,
+            AdFeedAigcLayoutGuard.FALLBACK_IDS.keys,
         )
     }
 }
