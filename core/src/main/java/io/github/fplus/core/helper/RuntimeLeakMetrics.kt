@@ -21,9 +21,9 @@ object RuntimeLeakMetrics {
     private const val TAG = "RuntimeLeakMetrics"
     private const val LOG_INTERVAL_MS = 30_000L
 
-    /** 默认开启；需要关闭时置 false（所有记录与输出直接返回）。 */
+    /** 默认关闭；需要排查泄漏时置 true（所有记录与输出才会生效）。 */
     @Volatile
-    var enabled: Boolean = true
+    var enabled: Boolean = false
 
     @Volatile
     var onDrawMapsSize: Int = 0
