@@ -11,7 +11,6 @@ import com.freegang.extension.parentView
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
-import io.github.fplus.core.helper.RuntimeLeakMetrics
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.hookBlockRunning
@@ -116,7 +115,6 @@ class HMainBottomTabView : BaseHook() {
         }
         observer.addOnGlobalLayoutListener(listener)
         layoutListeners[viewGroup] = observer to listener
-        RuntimeLeakMetrics.onBottomTabListenerRegistered()
         viewGroup.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
 
