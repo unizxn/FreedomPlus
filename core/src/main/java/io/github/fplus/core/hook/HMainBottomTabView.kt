@@ -123,7 +123,7 @@ class HMainBottomTabView : BaseHook() {
             override fun onViewDetachedFromWindow(v: View) {
                 val vg = v as? ViewGroup ?: return
                 layoutListeners.remove(vg)?.let { (savedObserver, savedListener) ->
-                    savedObserver.removeOnGlobalLayoutListener(savedListener)
+                    runCatching { savedObserver.removeOnGlobalLayoutListener(savedListener) }
                 }
                 layoutListenerRegistered.remove(vg)
                 v.removeOnAttachStateChangeListener(this)

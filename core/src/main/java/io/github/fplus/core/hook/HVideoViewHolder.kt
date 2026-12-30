@@ -281,7 +281,8 @@ class HVideoViewHolder : BaseHook() {
             RuntimeLeakMetrics.onRemoveFailed()
         }
         val observer = savedObserver ?: view.viewTreeObserver
-        observer.removeOnPreDrawListener(listener)
+        // 保存的 observer 可能随窗口销毁变成 dead，Android 15 上 remove 会抛 IllegalStateException。
+        runCatching { observer.removeOnPreDrawListener(listener) }
         RuntimeLeakMetrics.onPreDrawRemoved()
         onDrawMaps.remove(key)
         onDrawObservers.remove(key)
@@ -299,7 +300,7 @@ class HVideoViewHolder : BaseHook() {
             val listener = onDrawMaps[key]
             val observer = onDrawObservers[key] ?: view.viewTreeObserver
             if (listener != null) {
-                observer.removeOnPreDrawListener(listener)
+                runCatching { observer.removeOnPreDrawListener(listener) }
                 RuntimeLeakMetrics.onPreDrawRemoved()
             }
             onDrawMaps.remove(key)
@@ -337,7 +338,8 @@ class HVideoViewHolder : BaseHook() {
     /** 用注册时保存的 observer 摘除指定 item 根 View 的布局监听。 */
     private fun removeKeywordLayoutScan(view: View?) {
         val entry = keywordLayoutScans.remove(view ?: return) ?: return
-        entry.observer.removeOnGlobalLayoutListener(entry.listener)
+        // 保存的 observer 可能随窗口销毁变成 dead，Android 15 上 remove 会抛 IllegalStateException。
+        runCatching { entry.observer.removeOnGlobalLayoutListener(entry.listener) }
         RuntimeLeakMetrics.onKeywordScanRemoved()
         RuntimeLeakMetrics.updateKeywordLayoutScansSize(keywordLayoutScans.size)
     }
@@ -349,7 +351,7 @@ class HVideoViewHolder : BaseHook() {
             val (view, entry) = iterator.next()
             if (!view.isAttachedToWindow) {
                 RuntimeLeakMetrics.onPruneDetach()
-                entry.observer.removeOnGlobalLayoutListener(entry.listener)
+                runCatching { entry.observer.removeOnGlobalLayoutListener(entry.listener) }
                 iterator.remove()
                 RuntimeLeakMetrics.onKeywordScanRemoved()
             }
