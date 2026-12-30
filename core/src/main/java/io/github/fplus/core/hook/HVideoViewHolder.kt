@@ -80,6 +80,9 @@ class HVideoViewHolder : BaseHook() {
 
     private var onDrawMaps = mutableMapOf<String, ViewTreeObserver.OnPreDrawListener?>()
 
+    /** 仅用于计数去重：记录本轮 map 生命周期内已成功移除过的 key（不改变清理行为）。 */
+    private val removedOnDrawKeys = mutableSetOf<String>()
+
     /**
      * 已经命中关键字、被隐藏过的控件。
      *
@@ -154,7 +157,7 @@ class HVideoViewHolder : BaseHook() {
         var isNeatMode = false
         var neatModeState = false
 
-        onDrawMaps.putIfAbsent(key, ViewTreeObserver.OnPreDrawListener {
+        val existing = onDrawMaps.putIfAbsent(key, ViewTreeObserver.OnPreDrawListener {
             RuntimeLeakMetrics.onPreDraw()
             val frameAt = SystemClock.uptimeMillis()
             if (frameAt - lastConfigReadAt >= 500L) {
@@ -249,8 +252,12 @@ class HVideoViewHolder : BaseHook() {
             true
         })
 
+        if (existing == null) {
+            RuntimeLeakMetrics.onPreDrawAdded()
+            removedOnDrawKeys.remove(key)
+        }
         view.viewTreeObserver.addOnPreDrawListener(onDrawMaps[key])
-        RuntimeLeakMetrics.onDrawMapsSize = onDrawMaps.size
+        RuntimeLeakMetrics.updateOnDrawMapsSize(onDrawMaps.size)
     }
 
     private fun removeOnDraw(view: View?) {
@@ -263,6 +270,8 @@ class HVideoViewHolder : BaseHook() {
         val listener = onDrawMaps[key]
         if (listener == null || !view.isAttachedToWindow) {
             RuntimeLeakMetrics.onRemoveFailed()
+        } else if (removedOnDrawKeys.add(key)) {
+            RuntimeLeakMetrics.onPreDrawRemoved()
         }
         if (listener != null) view.viewTreeObserver.removeOnPreDrawListener(listener)
     }
@@ -287,7 +296,8 @@ class HVideoViewHolder : BaseHook() {
 
         keywordLayoutScans[root] = listener
         root.viewTreeObserver.addOnGlobalLayoutListener(listener)
-        RuntimeLeakMetrics.keywordLayoutScansSize = keywordLayoutScans.size
+        RuntimeLeakMetrics.onKeywordScanAdded()
+        RuntimeLeakMetrics.updateKeywordLayoutScansSize(keywordLayoutScans.size)
     }
 
     /** 清掉已离屏视频项上的布局监听，避免长时间刷视频累积引用 */
@@ -301,7 +311,7 @@ class HVideoViewHolder : BaseHook() {
                 iterator.remove()
             }
         }
-        RuntimeLeakMetrics.keywordLayoutScansSize = keywordLayoutScans.size
+        RuntimeLeakMetrics.updateKeywordLayoutScansSize(keywordLayoutScans.size)
     }
 
     private fun testOnDraw(tag: String) {
@@ -904,6 +914,7 @@ class HVideoViewHolder : BaseHook() {
     fun bindAfter(params: MethodParam) {
         hookBlockRunning(params) {
             refreshOptionBar(params)
+            RuntimeLeakMetrics.maybeLog()
         }.onFailure {
             XplerLog.e(it)
         }
@@ -948,12 +959,13 @@ class HVideoViewHolder : BaseHook() {
             val container = getWidgetContainer(params)
             removeOnDraw(container)
             RuntimeLeakMetrics.onPauseClear()
+            RuntimeLeakMetrics.maybeLog()
             onDrawMaps.clear()
-            RuntimeLeakMetrics.onDrawMapsSize = onDrawMaps.size
+            removedOnDrawKeys.clear()
+            RuntimeLeakMetrics.updateOnDrawMapsSize(onDrawMaps.size)
             keywordTargets.removeAll { !it.isAttachedToWindow }
             RuntimeLeakMetrics.keywordTargetsSize = keywordTargets.size
             pruneKeywordLayoutScans()
-            RuntimeLeakMetrics.maybeLog()
         }.onFailure {
             XplerLog.e(it)
         }
