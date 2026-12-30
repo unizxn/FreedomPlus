@@ -5,6 +5,7 @@ import android.view.View
 import com.freegang.ktutils.app.KAppUtils
 import com.freegang.ktutils.log.KLogCat
 import io.github.fplus.core.base.BaseHook
+import io.github.fplus.core.helper.RuntimeLeakMetrics
 import io.github.fplus.core.hook.logic.AdFeedAigcLayoutGuard
 import io.github.fplus.core.hook.logic.AigcDiagnosticTrace
 import io.github.fplus.core.hook.logic.AigcProbeTools
@@ -55,6 +56,7 @@ class HAigcBindProbe : BaseHook() {
             val bindIndex = if (component == null) 0 else synchronized(bindCounts) {
                 val next = (bindCounts[component] ?: 0) + 1
                 bindCounts[component] = next
+                RuntimeLeakMetrics.aigcBindCountsSize = bindCounts.size
                 next
             }
             if (!firstCallbackLogged) {

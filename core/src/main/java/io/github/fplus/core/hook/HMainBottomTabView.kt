@@ -10,6 +10,7 @@ import com.freegang.extension.parentView
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.RuntimeLeakMetrics
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.hookBlockRunning
@@ -97,6 +98,7 @@ class HMainBottomTabView : BaseHook() {
         if (!layoutListenerRegistered.add(viewGroup))
             return
 
+        RuntimeLeakMetrics.onBottomTabListenerRegistered()
         viewGroup.viewTreeObserver.addOnGlobalLayoutListener {
             if (!config.isImmersive)
                 return@addOnGlobalLayoutListener

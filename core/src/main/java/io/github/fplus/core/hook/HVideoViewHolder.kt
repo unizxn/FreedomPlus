@@ -38,6 +38,7 @@ import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.AutoPlayHelper
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.RuntimeLeakMetrics
 import io.github.fplus.plugin.injectRes
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
@@ -154,6 +155,7 @@ class HVideoViewHolder : BaseHook() {
         var neatModeState = false
 
         onDrawMaps.putIfAbsent(key, ViewTreeObserver.OnPreDrawListener {
+            RuntimeLeakMetrics.onPreDraw()
             val frameAt = SystemClock.uptimeMillis()
             if (frameAt - lastConfigReadAt >= 500L) {
                 lastConfigReadAt = frameAt
@@ -248,6 +250,7 @@ class HVideoViewHolder : BaseHook() {
         })
 
         view.viewTreeObserver.addOnPreDrawListener(onDrawMaps[key])
+        RuntimeLeakMetrics.onDrawMapsSize = onDrawMaps.size
     }
 
     private fun removeOnDraw(view: View?) {
@@ -257,7 +260,11 @@ class HVideoViewHolder : BaseHook() {
         }
 
         val key = Integer.toHexString(System.identityHashCode(view))
-        view.viewTreeObserver.removeOnPreDrawListener(onDrawMaps[key])
+        val listener = onDrawMaps[key]
+        if (listener == null || !view.isAttachedToWindow) {
+            RuntimeLeakMetrics.onRemoveFailed()
+        }
+        if (listener != null) view.viewTreeObserver.removeOnPreDrawListener(listener)
     }
 
     /** 给视频项根 View 挂一次布局监听，保证药丸刚变可见、还没画出来就被处理掉 */
@@ -280,6 +287,7 @@ class HVideoViewHolder : BaseHook() {
 
         keywordLayoutScans[root] = listener
         root.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        RuntimeLeakMetrics.keywordLayoutScansSize = keywordLayoutScans.size
     }
 
     /** 清掉已离屏视频项上的布局监听，避免长时间刷视频累积引用 */
@@ -288,10 +296,12 @@ class HVideoViewHolder : BaseHook() {
         while (iterator.hasNext()) {
             val (view, listener) = iterator.next()
             if (!view.isAttachedToWindow) {
+                RuntimeLeakMetrics.onPruneDetach()
                 view.viewTreeObserver.removeOnGlobalLayoutListener(listener)
                 iterator.remove()
             }
         }
+        RuntimeLeakMetrics.keywordLayoutScansSize = keywordLayoutScans.size
     }
 
     private fun testOnDraw(tag: String) {
@@ -473,6 +483,7 @@ class HVideoViewHolder : BaseHook() {
     private fun scanKeywordBlocks(root: View, rail: View?, keywords: List<String>) {
         // ViewHolder 回收后旧 View 会 detach，顺手清掉，避免越积越多
         keywordTargets.removeAll { !it.isAttachedToWindow }
+        RuntimeLeakMetrics.keywordTargetsSize = keywordTargets.size
         pruneKeywordLayoutScans()
 
         val maxWidth = root.width * 0.45f
@@ -523,6 +534,7 @@ class HVideoViewHolder : BaseHook() {
             target.isVisible = false
             if (target !in keywordTargets) {
                 keywordTargets.add(target)
+                RuntimeLeakMetrics.keywordTargetsSize = keywordTargets.size
             }
             // 摘除宿主 View 有风险：抖音的 AsyncQuery 会延迟按结构查子 View，
             // 摘掉 TagLayout 这类容器会 NPE（38.6.0 实测两次：摘完 3 秒 / 2 分钟内必崩）。
@@ -935,9 +947,13 @@ class HVideoViewHolder : BaseHook() {
         hookBlockRunning(params) {
             val container = getWidgetContainer(params)
             removeOnDraw(container)
+            RuntimeLeakMetrics.onPauseClear()
             onDrawMaps.clear()
+            RuntimeLeakMetrics.onDrawMapsSize = onDrawMaps.size
             keywordTargets.removeAll { !it.isAttachedToWindow }
+            RuntimeLeakMetrics.keywordTargetsSize = keywordTargets.size
             pruneKeywordLayoutScans()
+            RuntimeLeakMetrics.maybeLog()
         }.onFailure {
             XplerLog.e(it)
         }
