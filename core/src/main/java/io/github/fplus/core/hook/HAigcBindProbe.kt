@@ -11,7 +11,7 @@ import io.github.fplus.core.hook.logic.AigcProbeTools
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.proxy.MethodParam
-import java.util.IdentityHashMap
+import java.util.WeakHashMap
 
 /** 临时诊断探针：不吞异常、不改变 LJJI（41.5.0 onBind）行为，记录 bind/lifecycle 全量现场。 */
 class HAigcBindProbe : BaseHook() {
@@ -27,7 +27,7 @@ class HAigcBindProbe : BaseHook() {
     )
 
     private lateinit var idConfig: IdConfig
-    private val bindCounts = IdentityHashMap<Any, Int>()
+    private val bindCounts = WeakHashMap<Any, Int>()
     private var firstCallbackLogged = false
 
     override fun setTargetClass(): Class<*> {
@@ -116,6 +116,9 @@ class HAigcBindProbe : BaseHook() {
     @OnAfter("LJJIJIL")
     fun onUnbindAfter(params: MethodParam) {
         lifecycleLog("LJJIJIL AFTER", params)
+        synchronized(bindCounts) {
+            bindCounts.remove(params.thisObject)
+        }
     }
 
     private fun lifecycleLog(event: String, params: MethodParam) {
