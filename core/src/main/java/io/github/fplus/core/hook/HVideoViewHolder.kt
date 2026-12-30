@@ -38,6 +38,7 @@ import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.AutoPlayHelper
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.RuntimeLeakMetrics
 import io.github.fplus.plugin.injectRes
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
@@ -79,6 +80,10 @@ class HVideoViewHolder : BaseHook() {
 
     private var onDrawMaps = mutableMapOf<String, ViewTreeObserver.OnPreDrawListener?>()
 
+    /** 保存注册 listener 时的 ViewTreeObserver 与 View：detach 后 view.viewTreeObserver 会变成 floating 的，摘不掉窗口监听器。 */
+    private val onDrawObservers = mutableMapOf<String, ViewTreeObserver>()
+    private val onDrawViews = mutableMapOf<String, View>()
+
     /**
      * 已经命中关键字、被隐藏过的控件。
      *
@@ -94,7 +99,12 @@ class HVideoViewHolder : BaseHook() {
      * VISIBLE 一定触发一次 layout，OnGlobalLayout 在 measure/layout 之后、draw 之前回调，
      * 在这里扫一次并摘掉目标，这一帧就画不出来，等于「从未出现」。
      */
-    private val keywordLayoutScans = mutableMapOf<View, ViewTreeObserver.OnGlobalLayoutListener>()
+    private class KeywordScanEntry(
+        val observer: ViewTreeObserver,
+        val listener: ViewTreeObserver.OnGlobalLayoutListener,
+    )
+
+    private val keywordLayoutScans = mutableMapOf<View, KeywordScanEntry>()
 
     /** 防止扫描里改可见性再次触发 layout，形成回调套回调 */
     private var scanningKeywordBlocks = false
@@ -153,7 +163,8 @@ class HVideoViewHolder : BaseHook() {
         var isNeatMode = false
         var neatModeState = false
 
-        onDrawMaps.putIfAbsent(key, ViewTreeObserver.OnPreDrawListener {
+        val existing = onDrawMaps.putIfAbsent(key, ViewTreeObserver.OnPreDrawListener {
+            RuntimeLeakMetrics.onPreDraw()
             val frameAt = SystemClock.uptimeMillis()
             if (frameAt - lastConfigReadAt >= 500L) {
                 lastConfigReadAt = frameAt
@@ -247,7 +258,14 @@ class HVideoViewHolder : BaseHook() {
             true
         })
 
-        view.viewTreeObserver.addOnPreDrawListener(onDrawMaps[key])
+        if (existing == null) {
+            RuntimeLeakMetrics.onPreDrawAdded()
+            onDrawObservers[key] = view.viewTreeObserver
+        }
+        onDrawViews[key] = view
+        val observer = onDrawObservers[key] ?: view.viewTreeObserver.also { onDrawObservers[key] = it }
+        observer.addOnPreDrawListener(onDrawMaps[key])
+        RuntimeLeakMetrics.updateOnDrawMapsSize(onDrawMaps.size)
     }
 
     private fun removeOnDraw(view: View?) {
@@ -257,7 +275,39 @@ class HVideoViewHolder : BaseHook() {
         }
 
         val key = Integer.toHexString(System.identityHashCode(view))
-        view.viewTreeObserver.removeOnPreDrawListener(onDrawMaps[key])
+        val listener = onDrawMaps[key] ?: return
+        val savedObserver = onDrawObservers[key]
+        if (savedObserver == null && !view.isAttachedToWindow) {
+            RuntimeLeakMetrics.onRemoveFailed()
+        }
+        val observer = savedObserver ?: view.viewTreeObserver
+        // 保存的 observer 可能随窗口销毁变成 dead，Android 15 上 remove 会抛 IllegalStateException。
+        runCatching { observer.removeOnPreDrawListener(listener) }
+        RuntimeLeakMetrics.onPreDrawRemoved()
+        onDrawMaps.remove(key)
+        onDrawObservers.remove(key)
+        onDrawViews.remove(key)
+        RuntimeLeakMetrics.updateOnDrawMapsSize(onDrawMaps.size)
+    }
+
+    /** 清理已 detach 的视频项上的 OnPreDraw 监听器（用注册时保存的 observer 摘除，避免 floating VTO 摘不掉）。 */
+    private fun pruneDetachedOnDraw() {
+        if (onDrawViews.isEmpty()) return
+        val iterator = onDrawViews.entries.iterator()
+        while (iterator.hasNext()) {
+            val (key, view) = iterator.next()
+            if (view.isAttachedToWindow) continue
+            val listener = onDrawMaps[key]
+            val observer = onDrawObservers[key] ?: view.viewTreeObserver
+            if (listener != null) {
+                runCatching { observer.removeOnPreDrawListener(listener) }
+                RuntimeLeakMetrics.onPreDrawRemoved()
+            }
+            onDrawMaps.remove(key)
+            onDrawObservers.remove(key)
+            iterator.remove()
+        }
+        RuntimeLeakMetrics.updateOnDrawMapsSize(onDrawMaps.size)
     }
 
     /** 给视频项根 View 挂一次布局监听，保证药丸刚变可见、还没画出来就被处理掉 */
@@ -278,20 +328,35 @@ class HVideoViewHolder : BaseHook() {
             }
         }
 
-        keywordLayoutScans[root] = listener
-        root.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        val observer = root.viewTreeObserver
+        observer.addOnGlobalLayoutListener(listener)
+        keywordLayoutScans[root] = KeywordScanEntry(observer, listener)
+        RuntimeLeakMetrics.onKeywordScanAdded()
+        RuntimeLeakMetrics.updateKeywordLayoutScansSize(keywordLayoutScans.size)
+    }
+
+    /** 用注册时保存的 observer 摘除指定 item 根 View 的布局监听。 */
+    private fun removeKeywordLayoutScan(view: View?) {
+        val entry = keywordLayoutScans.remove(view ?: return) ?: return
+        // 保存的 observer 可能随窗口销毁变成 dead，Android 15 上 remove 会抛 IllegalStateException。
+        runCatching { entry.observer.removeOnGlobalLayoutListener(entry.listener) }
+        RuntimeLeakMetrics.onKeywordScanRemoved()
+        RuntimeLeakMetrics.updateKeywordLayoutScansSize(keywordLayoutScans.size)
     }
 
     /** 清掉已离屏视频项上的布局监听，避免长时间刷视频累积引用 */
     private fun pruneKeywordLayoutScans() {
         val iterator = keywordLayoutScans.entries.iterator()
         while (iterator.hasNext()) {
-            val (view, listener) = iterator.next()
+            val (view, entry) = iterator.next()
             if (!view.isAttachedToWindow) {
-                view.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+                RuntimeLeakMetrics.onPruneDetach()
+                runCatching { entry.observer.removeOnGlobalLayoutListener(entry.listener) }
                 iterator.remove()
+                RuntimeLeakMetrics.onKeywordScanRemoved()
             }
         }
+        RuntimeLeakMetrics.updateKeywordLayoutScansSize(keywordLayoutScans.size)
     }
 
     private fun testOnDraw(tag: String) {
@@ -473,6 +538,7 @@ class HVideoViewHolder : BaseHook() {
     private fun scanKeywordBlocks(root: View, rail: View?, keywords: List<String>) {
         // ViewHolder 回收后旧 View 会 detach，顺手清掉，避免越积越多
         keywordTargets.removeAll { !it.isAttachedToWindow }
+        RuntimeLeakMetrics.keywordTargetsSize = keywordTargets.size
         pruneKeywordLayoutScans()
 
         val maxWidth = root.width * 0.45f
@@ -523,6 +589,7 @@ class HVideoViewHolder : BaseHook() {
             target.isVisible = false
             if (target !in keywordTargets) {
                 keywordTargets.add(target)
+                RuntimeLeakMetrics.keywordTargetsSize = keywordTargets.size
             }
             // 摘除宿主 View 有风险：抖音的 AsyncQuery 会延迟按结构查子 View，
             // 摘掉 TagLayout 这类容器会 NPE（38.6.0 实测两次：摘完 3 秒 / 2 分钟内必崩）。
@@ -892,6 +959,7 @@ class HVideoViewHolder : BaseHook() {
     fun bindAfter(params: MethodParam) {
         hookBlockRunning(params) {
             refreshOptionBar(params)
+            RuntimeLeakMetrics.maybeLog()
         }.onFailure {
             XplerLog.e(it)
         }
@@ -925,6 +993,7 @@ class HVideoViewHolder : BaseHook() {
             // XplerLog.d("onViewHolderUnSelected")
             val container = getWidgetContainer(params)
             removeOnDraw(container)
+            container?.let { removeKeywordLayoutScan(getItemRoot(it)) }
         }.onFailure {
             XplerLog.e(it)
         }
@@ -935,9 +1004,13 @@ class HVideoViewHolder : BaseHook() {
         hookBlockRunning(params) {
             val container = getWidgetContainer(params)
             removeOnDraw(container)
-            onDrawMaps.clear()
-            keywordTargets.removeAll { !it.isAttachedToWindow }
+            container?.let { removeKeywordLayoutScan(getItemRoot(it)) }
+            RuntimeLeakMetrics.onPauseClear()
+            RuntimeLeakMetrics.maybeLog()
+            pruneDetachedOnDraw()
             pruneKeywordLayoutScans()
+            keywordTargets.removeAll { !it.isAttachedToWindow }
+            RuntimeLeakMetrics.keywordTargetsSize = keywordTargets.size
         }.onFailure {
             XplerLog.e(it)
         }
